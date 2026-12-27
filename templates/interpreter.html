@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>deAIf interpreter</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<nav>
+  <a href="/live">Live</a>
+  <a href="/interpreter">Interpreter</a>
+  <a href="/">Upload</a>
+  <a href="/compare">Compare</a>
+</nav>
+  <h1>deAIf interpreter</h1>
+  <p>Live two-way. Sign hands-free and deAIf speaks it. A hearing person speaks and deAIf signs it.</p>
+  <button id="startBtn">Start interpreter</button>
+  <button id="micBtn">Mute mic</button>
+  <p id="status" class="info"></p>
+  <div class="row">
+    <div class="col">
+      <h2>You (Deaf)</h2>
+      <video id="preview" autoplay muted playsinline></video>
+      <p id="said" class="info"></p>
+    </div>
+    <div class="col">
+      <h2>deAIf signs for hearing</h2>
+      <p id="heard" class="info"></p>
+      <video id="avatar" autoplay muted playsinline controls></video>
+    </div>
+  </div>
+<script>
+const boton = document.getElementById("startBtn");
+const botonMic = document.getElementById("micBtn");
+const estado = document.getElementById("status");
+const loQueSeñaste = document.getElementById("said");
+const loQueOyo = document.getElementById("heard");
+const elAvatar = document.getElementById("avatar");
+let hablando = false;
+let micPrendido = true;
+
+boton.onclick = async () => {
+  boton.disabled = true;
+  estado.textContent = "Connecting...";
+  try {
+    const sesion = await (await fetch("/api/session", { method: "POST" })).json();
+    const permiso = sesion.client_secret.value;
+    const conexion = new RTCPeerConnection({ iceServers: sesion.ice_servers });
+    const canal = conexion.createDataChannel("sign-speak-events");
+    canal.onmessage = (e) => manejarEvento(JSON.parse(e.data));
+    const camara = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    document.getElementById("preview").srcObject = camara;
+    conexion.addTransceiver("audio");
+    camara.getVideoTracks().forEach(pista => conexion.addTrack(pista, camara));
+    await conexion.setLocalDescription(await conexion.createOffer());
+    await new Promise(listo => {
+      if (conexion.iceGatheringState === "complete") return listo();
+      const reloj = setTimeout(listo, 3000);
+      conexion.addEventListener("icegatheringstatechange", () => { if (conexion.iceGatheringState === "complete") { clearTimeout(reloj); listo(); } });
+    });
+    const respServidor = await fetch("https://api.sign-speak.com/v1/realtime/calls", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${permiso}`, "Content-Type": "application/sdp" },
+      body: conexion.localDescription.sdp,
+    });
+    if (respServidor.status !== 201) { estado.textContent = "Call failed: " + (await respServidor.text()); return; }
+    await conexion.setRemoteDescription({ type: "answer", sdp: await respServidor.text() });
+
+    const Reconocedor = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (Reconocedor) {
+      const reconocedor = new Reconocedor();
+      reconocedor.lang = "en-US";
+      reconocedor.continuous = true;
+      reconocedor.interimResults = false;
+      reconocedor.onresult = async (e) => {
+        if (hablando || !micPrendido) return;
+        const texto = e.results[e.results.length - 1][0].transcript;
+        loQueOyo.textContent = "Heard: " + texto;
+        const datos = await (await fetch("/api/sign", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ text: texto }) })).json();
+        if (datos.avatar_url) elAvatar.src = datos.avatar_url;
+      };
+      reconocedor.onend = () => { try { reconocedor.start(); } catch(e){} };
+      reconocedor.start();
+    }
+    estado.textContent = "Live. Sign, or let a hearing person speak.";
+  } catch (err) {
+    estado.textContent = "Error: " + err.message;
+  }
+};
+
+function manejarEvento(ev) {
+  if (ev.type === "session.admitted") estado.textContent = "Live. Sign, or let a hearing person speak.";
+  if (ev.type === "slr.transcript.done") {
+    loQueSeñaste.textContent = "You said: " + ev.text;
+    hablando = true;
+    const locucion = new SpeechSynthesisUtterance(ev.text);
+    locucion.onend = () => { setTimeout(() => hablando = false, 500); };
+    window.speechSynthesis.speak(locucion);
+  }
+  if (ev.type === "error") estado.textContent = "Error: " + (ev.error ? ev.error.message : "unknown");
+}
+
+botonMic.onclick = () => {
+  micPrendido = !micPrendido;
+  botonMic.textContent = micPrendido ? "Mute mic" : "Unmute mic";
+};
+</script>
+</body>
+</html>

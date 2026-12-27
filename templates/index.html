@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>deAIf</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<nav>
+  <a href="/live">Live</a>
+  <a href="/interpreter">Interpreter</a>
+  <a href="/">Upload</a>
+  <a href="/compare">Compare</a>
+</nav>
+  <h1>deAIf</h1>
+  <p>Sign to the camera, upload your clip, and deAIf replies.</p>
+  <form action="/converse" method="POST" enctype="multipart/form-data"
+        onsubmit="document.getElementById('loading').style.display='block';">
+    <input type="file" name="video" accept="video/*" required>
+    <button type="submit">Send</button>
+  </form>
+  <p id="loading" style="display:none;" class="info">deAIf is thinking...</p>
+  {% if signed_text %}
+  <div class="col" style="margin-top:24px;">
+    <p><strong>You signed:</strong> {{ signed_text }}</p>
+    <p><strong>deAIf:</strong> {{ reply }}</p>
+  </div>
+  {% endif %}
+  <hr>
+  <h2>Live camera</h2>
+  <div class="row">
+    <div class="col">
+      <video id="preview" autoplay muted playsinline></video>
+      <div style="margin-top:10px;"><button id="recordBtn" type="button">Start recording</button></div>
+      <p id="liveStatus" class="info"></p>
+    </div>
+    <div id="liveResult" class="col"></div>
+  </div>
+<script>
+let grabador, pedazos = [];
+const botonGrabar = document.getElementById("recordBtn");
+const estado = document.getElementById("liveStatus");
+const elResultado = document.getElementById("liveResult");
+
+navigator.mediaDevices.getUserMedia({ video: true, audio: false })
+  .then(flujo => {
+    document.getElementById("preview").srcObject = flujo;
+    let formato = MediaRecorder.isTypeSupported("video/mp4") ? "video/mp4" : "video/webm";
+    botonGrabar.onclick = () => {
+      if (!grabador || grabador.state === "inactive") {
+        pedazos = [];
+        grabador = new MediaRecorder(flujo, { mimeType: formato });
+        grabador.ondataavailable = e => pedazos.push(e.data);
+        grabador.onstop = enviarClip;
+        grabador.start();
+        botonGrabar.textContent = "Stop and send";
+        estado.textContent = "Recording...";
+      } else {
+        grabador.stop();
+      }
+    };
+    function enviarClip() {
+      estado.textContent = "deAIf is thinking...";
+      botonGrabar.textContent = "Start recording";
+      const extension = formato.includes("mp4") ? "mp4" : "webm";
+      const formulario = new FormData();
+      formulario.append("video", new Blob(pedazos, { type: formato }), "clip." + extension);
+      fetch("/api/converse", { method: "POST", body: formulario })
+        .then(resp => resp.json())
+        .then(datos => {
+          estado.textContent = "";
+          let html = "<p><strong>You signed:</strong> " + datos.signed + "</p><p><strong>deAIf:</strong> " + datos.reply + "</p>";
+          if (datos.avatar_url) html += '<video src="' + datos.avatar_url + '" autoplay muted playsinline controls></video>';
+          elResultado.innerHTML = html;
+        })
+        .catch(err => { estado.textContent = "Error: " + err; });
+    }
+  })
+  .catch(err => { estado.textContent = "Camera access denied: " + err; });
+</script>
+</body>
+</html>

@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>deAIf live</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<nav>
+  <a href="/live">Live</a>
+  <a href="/interpreter">Interpreter</a>
+  <a href="/">Upload</a>
+  <a href="/compare">Compare</a>
+</nav>
+  <h1>deAIf live</h1>
+  <p>Sign hands-free. deAIf answers when you stop.</p>
+  <button id="startBtn">Start live session</button>
+  <p id="status"></p>
+  <div class="row">
+    <div class="col">
+      <h3>You</h3>
+      <video id="preview" autoplay muted playsinline></video>
+      <p id="signed"></p>
+    </div>
+    <div class="col">
+      <h3>deAIf</h3>
+      <p id="reply"></p>
+      <video id="avatar" autoplay muted playsinline controls></video>
+    </div>
+  </div>
+<script>
+const boton = document.getElementById("startBtn");
+const estado = document.getElementById("status");
+const loQueSeñaste = document.getElementById("signed");
+const laRespuesta = document.getElementById("reply");
+const elAvatar = document.getElementById("avatar");
+
+boton.onclick = async () => {
+  boton.disabled = true;
+  estado.textContent = "Connecting...";
+
+  const sesion = await (await fetch("/api/session", { method: "POST" })).json();
+  const permiso = sesion.client_secret.value;
+
+  const conexion = new RTCPeerConnection({ iceServers: sesion.ice_servers });
+  const canal = conexion.createDataChannel("sign-speak-events");
+  canal.onmessage = (e) => manejarEvento(JSON.parse(e.data));
+
+  const camara = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+  document.getElementById("preview").srcObject = camara;
+  camara.getAudioTracks().forEach(pista => conexion.addTrack(pista, camara));
+  camara.getVideoTracks().forEach(pista => conexion.addTrack(pista, camara));
+
+  await conexion.setLocalDescription(await conexion.createOffer());
+  await new Promise(listo => {
+    if (conexion.iceGatheringState === "complete") return listo();
+    conexion.addEventListener("icegatheringstatechange", () => {
+      if (conexion.iceGatheringState === "complete") listo();
+    });
+  });
+
+  const respServidor = await fetch("https://api.sign-speak.com/v1/realtime/calls", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${permiso}`, "Content-Type": "application/sdp" },
+    body: conexion.localDescription.sdp,
+  });
+  if (respServidor.status !== 201) { estado.textContent = "Call failed: " + (await respServidor.text()); return; }
+  await conexion.setRemoteDescription({ type: "answer", sdp: await respServidor.text() });
+  estado.textContent = "Connecting to session...";
+};
+
+function manejarEvento(ev) {
+  if (ev.type === "session.waiting") estado.textContent = "Waiting for a slot...";
+  if (ev.type === "session.admitted") estado.textContent = "Ready. Start signing.";
+  if (ev.type === "sign_activity_detection.activity")
+    estado.textContent = ev.state === "signing" ? "Signing..." : "Ready. Start signing.";
+  if (ev.type === "slr.transcript.done") {
+    loQueSeñaste.textContent = "You signed: " + ev.text;
+    contestar(ev.text);
+  }
+  if (ev.type === "error") estado.textContent = "Error: " + (ev.error ? ev.error.message : "unknown");
+}
+
+async function contestar(texto) {
+  estado.textContent = "deAIf is thinking...";
+  const datos = await (await fetch("/api/respond", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text: texto }),
+  })).json();
+  laRespuesta.textContent = "deAIf: " + datos.reply;
+  if (datos.avatar_url) elAvatar.src = datos.avatar_url;
+  estado.textContent = "Ready. Start signing.";
+}
+</script>
+</body>
+</html>

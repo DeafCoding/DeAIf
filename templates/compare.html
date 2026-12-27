@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>deAIf compare</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<nav>
+  <a href="/live">Live</a>
+  <a href="/interpreter">Interpreter</a>
+  <a href="/">Upload</a>
+  <a href="/compare">Compare</a>
+</nav>
+  <h1>English vs ASL gloss</h1>
+  <input id="text" type="text" size="40" value="Nice to meet you. How can I help?">
+  <button id="go">Compare</button>
+  <p id="status"></p>
+  <div class="row">
+    <div class="col">
+      <h3>English</h3>
+      <video id="eng" autoplay muted playsinline controls loop></video>
+    </div>
+    <div class="col">
+      <h3>ASL gloss</h3>
+      <p id="glossText" style="color:#4af;"></p>
+      <video id="gloss" autoplay muted playsinline controls loop></video>
+    </div>
+  </div>
+<script>
+document.getElementById("go").onclick = async () => {
+  const text = document.getElementById("text").value;
+  const statusEl = document.getElementById("status");
+  statusEl.textContent = "Generating both... (takes a few seconds)";
+  const data = await (await fetch("/api/compare", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  })).json();
+  document.getElementById("glossText").textContent = data.gloss_text;
+  if (data.english_url) document.getElementById("eng").src = data.english_url;
+  if (data.gloss_url) document.getElementById("gloss").src = data.gloss_url;
+  statusEl.textContent = "";
+};
+</script>
+</body>
+</html>
