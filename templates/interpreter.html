@@ -76,8 +76,10 @@ boton.onclick = async () => {
         if (hablando || !micPrendido) return;
         const texto = e.results[e.results.length - 1][0].transcript;
         loQueOyo.textContent = "Heard: " + texto;
+        estado.textContent = "deAIf is signing...";
         const datos = await (await fetch("/api/sign", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ text: texto }) })).json();
         if (datos.avatar_url) elAvatar.src = datos.avatar_url;
+        estado.textContent = "Live. Sign, or let a hearing person speak.";
       };
       reconocedor.onend = () => { try { reconocedor.start(); } catch(e){} };
       reconocedor.start();
